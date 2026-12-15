@@ -1287,6 +1287,32 @@ def main():
     else:
         logger.info("✅ 本次无续期操作，无需发送通知")
     
+    # 仅当所有账号均处理成功、至少一台服务器续期成功且没有续期失败时，标记本月完成。
+    successful_renewals = sum(
+        1
+        for result in all_results
+        for renew_result in result.get('renew_results', [])
+        if renew_result.get('success')
+    )
+    all_accounts_processed = bool(all_results) and all(
+        result.get('success')
+        and result.get('error_type') != 'get_servers'
+        for result in all_results
+    )
+    all_renewals_succeeded = all(
+        renew_result.get('success')
+        for result in all_results
+        for renew_result in result.get('renew_results', [])
+    )
+
+    if successful_renewals > 0 and all_accounts_processed and all_renewals_succeeded:
+        renewal_month = datetime.utcnow().strftime('%Y-%m')
+        with open('.renewal_state', 'w', encoding='utf-8') as state_file:
+            state_file.write(renewal_month + "\n")
+        logger.info(f"🛑 本月续期已全部成功，完成标记：{renewal_month}；后续任务将跳过邮箱和 EUserv 登录")
+    else:
+        logger.info("本轮未满足本月完成条件，下次定时任务仍会继续检查")
+
     logger.info("\n" + "=" * 60)
     logger.info("执行完成")
     logger.info("=" * 60)
