@@ -41,9 +41,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Refresh trusted CA certificates
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ca-certificates
+          python -m pip install --upgrade certifi
+          echo "System CA bundle refreshed."
+          if curl --head --silent --show-error --max-time 20 https://support.euserv.com/index.iphp; then
+            echo "EUserv HTTPS certificate verified by curl."
+          else
+            echo "::warning::curl could not verify EUserv HTTPS; inspect certificate-chain output below."
+            echo | openssl s_client -connect support.euserv.com:443 -servername support.euserv.com -showcerts -verify_return_error 2>&1 | tail -n 60 || true
+          fi
+
       - name: Run EUserv renew script
         if: steps.gate.outputs.run == 'true'
         env:
+          REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
           EUSERV_EMAIL: ${{ secrets.EUSERV_EMAIL }}
           EUSERV_PASSWORD: ${{ secrets.EUSERV_PASSWORD }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
