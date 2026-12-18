@@ -1316,6 +1316,12 @@ def main():
     logger.info("\n" + "=" * 60)
     logger.info("执行完成")
     logger.info("=" * 60)
+
+    # 让 GitHub Actions 正确反映真实结果，避免登录/续期失败却显示绿色 Success。
+    if not all_accounts_processed or not all_renewals_succeeded:
+        logger.error("❌ 至少一个账号处理或续期失败，使用非零退出码通知 GitHub Actions")
+        sys.exit(1)
+
     sys.exit(0)
 
 
