@@ -41,24 +41,39 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Refresh trusted CA certificates
+      - name: Repair and verify EUserv certificate chain
         if: steps.gate.outputs.run == 'true'
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ca-certificates
+          sudo apt-get install --yes --no-install-recommends ca-certificates openssl curl
           python -m pip install --upgrade certifi
-          echo "System CA bundle refreshed."
-          if curl --head --silent --show-error --max-time 20 https://support.euserv.com/index.iphp; then
-            echo "EUserv HTTPS certificate verified by curl."
-          else
-            echo "::warning::curl could not verify EUserv HTTPS; inspect certificate-chain output below."
-            echo | openssl s_client -connect support.euserv.com:443 -servername support.euserv.com -showcerts -verify_return_error 2>&1 | tail -n 60 || true
-          fi
+
+          # Capture the leaf certificate actually served by EUserv.
+          openssl s_client -connect support.euserv.com:443 -servername support.euserv.com -showcerts </dev/null 2>&1 |
+            sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' > /tmp/euserv-leaf.pem
+          test -s /tmp/euserv-leaf.pem
+          openssl x509 -in /tmp/euserv-leaf.pem -noout -subject -issuer -dates
+
+          # EUserv currently serves a Let's Encrypt YR2 leaf without its chain.
+          # Fetch the matching intermediate and the Root YR cross-sign from Let's Encrypt's official site.
+          curl --fail --silent --show-error --location https://letsencrypt.org/certs/gen-y/int-yr2.pem -o /tmp/letsencrypt-yr2.pem
+          curl --fail --silent --show-error --location https://letsencrypt.org/certs/gen-y/root-yr-by-x1.pem -o /tmp/letsencrypt-root-yr-by-x1.pem
+
+          # Verify the complete chain against the runner's existing trusted roots.
+          cat /tmp/letsencrypt-yr2.pem /tmp/letsencrypt-root-yr-by-x1.pem > /tmp/euserv-untrusted-chain.pem
+          openssl verify -verbose -purpose sslserver -verify_hostname support.euserv.com \
+            -CAfile /etc/ssl/certs/ca-certificates.crt \
+            -untrusted /tmp/euserv-untrusted-chain.pem /tmp/euserv-leaf.pem
+
+          # Supply the missing official chain to Requests without disabling TLS verification.
+          cat /etc/ssl/certs/ca-certificates.crt /tmp/euserv-untrusted-chain.pem > /tmp/euserv-ca-bundle.pem
+          echo "Verified EUserv certificate chain and prepared Requests CA bundle."
 
       - name: Run EUserv renew script
         if: steps.gate.outputs.run == 'true'
         env:
-          REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+          REQUESTS_CA_BUNDLE: /tmp/euserv-ca-bundle.pem
           EUSERV_EMAIL: ${{ secrets.EUSERV_EMAIL }}
           EUSERV_PASSWORD: ${{ secrets.EUSERV_PASSWORD }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
